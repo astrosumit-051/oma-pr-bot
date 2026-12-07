@@ -13,7 +13,7 @@ concurrency:
 jobs:
   open:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ secrets.OMA_PAT }}
       FORK: astrosumit-051/open-math-agents
@@ -55,7 +55,7 @@ jobs:
             if [[ "$when" < "2026-12-07T17:00:00Z" ]]; then
               gh pr close "$n" --repo "$UPSTREAM" < /dev/null && echo "closed stale #$n ($br)"
             elif [ "$links" = true ]; then
-              gh pr edit "$n" --repo "$UPSTREAM" --body-file body.md < /dev/null && echo "cleaned #$n"
+              gh api -X PATCH "repos/$UPSTREAM/pulls/$n" -F body=@body.md --silent < /dev/null && echo "cleaned #$n"
             fi
             sleep 2
           done < open.tsv
