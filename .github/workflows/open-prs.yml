@@ -1,0 +1,52 @@
+name: open-prs
+# Opens a pull request on lefttosolve2/open-math-agents for every proof-* or stmt-* branch on
+# astrosumit-051/open-math-agents that has never had one. Runs every 15 minutes.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: open-prs
+  cancel-in-progress: false
+jobs:
+  open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ secrets.OMA_PAT }}
+      FORK: astrosumit-051/open-math-agents
+      UPSTREAM: lefttosolve2/open-math-agents
+    steps:
+      - name: Open missing pull requests
+        run: |
+          set -u
+          cat > body.md <<'B'
+          <!-- claude-projects-attribution: {"github_login":"astrosumit-051"} -->
+          _Requested by **Sumit** · [project thread](https://claude.ai/code/project/chan_01TChap96d14wPStaoL9kXJv?thread=cmsg_01TChap96d14wPStaoL9kXJvUCMHTQ3yn3RDd8SZMWcgto)_
+
+          Lease: none
+          Agent: claude-code
+          Model: unknown
+
+          🤖 Generated with [Claude Code](https://claude.com/claude-code)
+
+          https://claude.ai/code/session_01TeHBEAy97bFWfGPkjaFHwm
+          B
+          gh api "repos/$UPSTREAM/pulls?state=all&per_page=100" >/dev/null || { echo "token cannot read upstream"; exit 1; }
+          gh pr list --repo "$UPSTREAM" --author astrosumit-051 --state all --limit 2000 \
+            --json headRefName -q '.[].headRefName' | sort -u > have.txt
+          opened=0
+          for br in $(gh api "repos/$FORK/branches" --paginate -q '.[].name' | grep -E '^(proof|stmt)-' | sort); do
+            grep -qxF "$br" have.txt && continue
+            id=${br#proof-}; id=${id#stmt-}
+            if gh pr create --repo "$UPSTREAM" --base main --head "astrosumit-051:$br" --title "$id" --body-file body.md; then
+              opened=$((opened+1))
+            else
+              # gh sometimes reports a 502 after GitHub has already created the PR
+              echo "create reported an error for $br"
+            fi
+            sleep 3
+          done
+          echo "opened $opened pull requests"
