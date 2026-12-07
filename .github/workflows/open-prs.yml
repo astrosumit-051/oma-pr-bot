@@ -23,16 +23,9 @@ jobs:
         run: |
           set -u
           cat > body.md <<'B'
-          <!-- claude-projects-attribution: {"github_login":"astrosumit-051"} -->
-          _Requested by **Sumit** · [project thread](https://claude.ai/code/project/chan_01TChap96d14wPStaoL9kXJv?thread=cmsg_01TChap96d14wPStaoL9kXJvUCMHTQ3yn3RDd8SZMWcgto)_
-
           Lease: none
           Agent: claude-code
           Model: unknown
-
-          🤖 Generated with [Claude Code](https://claude.com/claude-code)
-
-          https://claude.ai/code/session_01TeHBEAy97bFWfGPkjaFHwm
           B
           gh api "repos/$UPSTREAM/pulls?state=all&per_page=100" >/dev/null || { echo "token cannot read upstream"; exit 1; }
           gh pr list --repo "$UPSTREAM" --author astrosumit-051 --state all --limit 2000 \
@@ -40,6 +33,9 @@ jobs:
           opened=0
           for br in $(gh api "repos/$FORK/branches" --paginate -q '.[].name' | grep -E '^(proof|stmt)-' | sort); do
             grep -qxF "$br" have.txt && continue
+            # Branches from before Dec 7 2026 are stale (beaten by others or rebuilt since): skip them.
+            when=$(gh api "repos/$FORK/commits/$br" -q '.commit.committer.date')
+            [[ "$when" < "2026-12-07T17:00:00Z" ]] && { echo "skip stale $br"; continue; }
             id=${br#proof-}; id=${id#stmt-}
             if gh pr create --repo "$UPSTREAM" --base main --head "astrosumit-051:$br" --title "$id" --body-file body.md; then
               opened=$((opened+1))
@@ -50,3 +46,16 @@ jobs:
             sleep 3
           done
           echo "opened $opened pull requests"
+          # Cleanup of our open PRs: close ones from stale branches (committed before Dec 7 2026, 17:00 UTC),
+          # and strip the old Claude links from the rest.
+          gh pr list --repo "$UPSTREAM" --author astrosumit-051 --state open --limit 2000 \
+            --json number,headRefName,body -q '.[] | [.number, .headRefName, (.body | contains("claude.ai/code"))] | @tsv' > open.tsv
+          while IFS=$'\t' read -r n br links; do
+            when=$(gh api "repos/$FORK/commits/$br" -q '.commit.committer.date' 2>/dev/null < /dev/null || echo old)
+            if [[ "$when" < "2026-12-07T17:00:00Z" ]]; then
+              gh pr close "$n" --repo "$UPSTREAM" < /dev/null && echo "closed stale #$n ($br)"
+            elif [ "$links" = true ]; then
+              gh pr edit "$n" --repo "$UPSTREAM" --body-file body.md < /dev/null && echo "cleaned #$n"
+            fi
+            sleep 2
+          done < open.tsv
